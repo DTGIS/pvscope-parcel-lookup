@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PVSCOPE — Tra cứu thửa đất tiềm năng (Nouvelle-Aquitaine)</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; font-family: Arial, sans-serif; }
+    body, html { margin: 0; padding: 0; height: 100%; overflow: hidden; }
+    #app { display: flex; height: 100vh; width: 100vw; }
+    #sidebar {
+      width: 340px; min-width: 300px; background: #111827; color: #f9fafb;
+      padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+      border-right: 1px solid #374151; z-index: 1000;
+    }
+    h2 { margin: 0 0 4px 0; font-size: 17px; color: #38bdf8; }
+    .sub { font-size: 12px; color: #9ca3af; margin-bottom: 6px; }
+    label { display: block; font-size: 12px; font-weight: bold; margin-bottom: 4px; color: #e5e7eb; }
+    select, input {
+      width: 100%; padding: 7px 9px; border-radius: 6px; border: 1px solid #4b5563;
+      background: #1f2937; color: #fff; font-size: 13px;
+    }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btn {
+      padding: 8px 10px; border: none; border-radius: 6px; cursor: pointer;
+      font-weight: bold; font-size: 13px;
+    }
+    .btn-primary { background: #0284c7; color: #fff; }
+    .btn-reset { background: #374151; color: #f3f4f6; }
+    .stats {
+      background: #1f2937; border: 1px solid #374151; border-radius: 8px;
+      padding: 10px; font-size: 12px; line-height: 1.55;
+    }
+    .stats b { color: #fde047; }
+    .legend-dot { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 5px; }
+    #map { flex: 1; height: 100%; }
+    #status-bar { font-size: 11px; color: #9ca3af; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="sidebar">
+    <div>
+      <h2>PVSCOPE Parcel Lookup</h2>
+      <div class="sub">Tra cứu thửa &ge; 3.0 ha theo nhóm, mã &amp; khoảng cách trạm</div>
+    </div>
+
+    <div>
+      <label for="f-group">Nhóm thửa (Tenure Group)</label>
+      <select id="f-group">
+        <option value="ALL">Tất cả (LONG_TERM &amp; SHORT_TERM)</option>
+        <option value="LONG_TERM">LONG_TERM (J6P, J6S / lịch sử J6)</option>
+        <option value="SHORT_TERM">SHORT_TERM (J5M, JNO)</option>
+      </select>
+    </div>
+
+    <div>
+      <label for="f-code">Mã cây trồng (CODE_CULTU)</label>
+      <select id="f-code">
+        <option value="ALL">Tất cả mã</option>
+      </select>
+    </div>
+
+    <div class="row2">
+      <div>
+        <label for="f-min-ha">Diện tích tối thiểu (ha)</label>
+        <input id="f-min-ha" type="number" step="0.5" min="0" value="3.0" />
+      </div>
+      <div>
+        <label for="f-max-dist">Cách trạm tối đa (km)</label>
+        <input id="f-max-dist" type="number" step="1" min="0" placeholder="VD: 10" />
+      </div>
+    </div>
+
+    <div>
+      <label for="f-uid">Tìm theo Unit ID</label>
+      <input id="f-uid" type="text" placeholder="Nhập unit_id (VD: 1472)..." />
+    </div>
+
+    <div class="row2">
+      <button class="btn btn-primary" id="btn-apply">Lọc &amp; Tra cứu</button>
+      <button class="btn btn-reset" id="btn-reset">Đặt lại</button>
+    </div>
+
+    <div class="stats" id="stats-box">Đang tải dữ liệu GeoJSON...</div>
+
+    <div class="stats">
+      <div><span class="legend-dot" style="background:#00f5d4;border:1px solid #005f73;"></span><b>LONG_TERM</b> (Lâu năm)</div>
+      <div><span class="legend-dot" style="background:#ff5400;border:1px solid #7f1d1d;"></span><b>SHORT_TERM</b> (Ngắn hạn)</div>
+    </div>
+
+    <div id="status-bar">Nguồn: parcels_lookup.geojson</div>
+  </div>
+
+  <div id="map"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  const map = L.map("map").setView([44.8, 0.2], 8);
+  const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: "&copy; OpenStreetMap"
+  }).addTo(map);
+  const sat = L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    { maxZoom: 19, attribution: "Esri World Imagery" }
+  );
+  L.control.layers({ "OpenStreetMap": osm, "Satellite": sat }).addTo(map);
+
+  let rawGeoJson = null;
+  let parcelLayer = null;
+
+  function styleFeature(feat) {
+    const grp = feat.properties.tenure_group;
+    if (grp === "LONG_TERM") {
+      return { color: "#005f73", weight: 1.8, fillColor: "#00f5d4", fillOpacity: 0.78 };
+    }
+    return { color: "#7f1d1d", weight: 1.8, fillColor: "#ff5400", fillOpacity: 0.78 };
+  }
+
+  function popupText(p) {
+    const distStr = (p.dist_km !== null && p.dist_km !== undefined && !isNaN(p.dist_km))
+      ? `${Number(p.dist_km).toFixed(2)} km` : "N/A";
+    return `
+      <div style="font-size:12px;line-height:1.5;">
+        <b>Unit ID:</b> ${p.uid ?? "N/A"} | <b>Period:</b> ${p.period ?? ""}<br>
+        <b>Group:</b> ${p.tenure_group ?? "N/A"}<br>
+        <b>CODE_CULTU:</b> ${p.code_cultu ?? "N/A"} | <b>J6 Years:</b> ${p.j6_years || "N/A"}<br>
+        <b>Area:</b> <b>${Number(p.area_ha || 0).toFixed(2)} ha</b> (${Number(p.area_m2 || 0).toLocaleString()} m²)<br>
+        <b>Nearest Station:</b> <b>${distStr}</b>
+      </div>
+    `;
+  }
+
+  function applyFilters() {
+    if (!rawGeoJson) return;
+    const grpVal = document.getElementById("f-group").value;
+    const codeVal = document.getElementById("f-code").value;
+    const minHa = parseFloat(document.getElementById("f-min-ha").value) || 0;
+    const maxDistRaw = document.getElementById("f-max-dist").value.trim();
+    const maxDist = maxDistRaw !== "" ? parseFloat(maxDistRaw) : null;
+    const uidQuery = document.getElementById("f-uid").value.trim().toLowerCase();
+
+    const filteredFeatures = rawGeoJson.features.filter((f) => {
+      const p = f.properties || {};
+      if (grpVal !== "ALL" && p.tenure_group !== grpVal) return false;
+      if (codeVal !== "ALL" && p.code_cultu !== codeVal) return false;
+      if (Number(p.area_ha || 0) < minHa) return false;
+      if (maxDist !== null && !isNaN(maxDist)) {
+        if (p.dist_km === null || p.dist_km === undefined || isNaN(p.dist_km)) return false;
+        if (Number(p.dist_km) > maxDist) return false;
+      }
+      if (uidQuery !== "" && String(p.uid ?? "").toLowerCase() !== uidQuery) return false;
+      return true;
+    });
+
+    if (parcelLayer) {
+      map.removeLayer(parcelLayer);
+    }
+
+    const fc = { type: "FeatureCollection", features: filteredFeatures };
+    parcelLayer = L.geoJSON(fc, {
+      style: styleFeature,
+      onEachFeature: (feature, layer) => {
+        layer.bindPopup(popupText(feature.properties || {}));
+        layer.bindTooltip(
+          `ID ${feature.properties?.uid ?? ""} | ${feature.properties?.tenure_group ?? ""} | ${Number(feature.properties?.area_ha || 0).toFixed(2)} ha`,
+          { sticky: true }
+        );
+      }
+    }).addTo(map);
+
+    let totalHa = 0;
+    let longCnt = 0;
+    let shortCnt = 0;
+    for (const f of filteredFeatures) {
+      const p = f.properties || {};
+      totalHa += Number(p.area_ha || 0);
+      if (p.tenure_group === "LONG_TERM") longCnt++;
+      else shortCnt++;
+    }
+
+    document.getElementById("stats-box").innerHTML = `
+      <div>Thửa khớp điều kiện: <b>${filteredFeatures.length.toLocaleString()}</b></div>
+      <div>Tổng diện tích: <b>${totalHa.toLocaleString(undefined, { maximumFractionDigits: 2 })} ha</b></div>
+      <div>LONG_TERM: <b>${longCnt.toLocaleString()}</b> | SHORT_TERM: <b>${shortCnt.toLocaleString()}</b></div>
+    `;
+
+    if (filteredFeatures.length > 0) {
+      const b = parcelLayer.getBounds();
+      if (b.isValid()) map.fitBounds(b, { padding: [24, 24] });
+    }
+  }
+
+  fetch("parcels_lookup.geojson")
+    .then((res) => res.json())
+    .then((data) => {
+      rawGeoJson = data;
+      const codes = [...new Set(data.features.map((f) => f.properties?.code_cultu).filter(Boolean))].sort();
+      const codeSel = document.getElementById("f-code");
+      for (const c of codes) {
+        const opt = document.createElement("option");
+        opt.value = c;
+        opt.textContent = c;
+        codeSel.appendChild(opt);
+      }
+      document.getElementById("status-bar").textContent = `Đã tải ${data.features.length.toLocaleString()} thửa.`;
+      applyFilters();
+    })
+    .catch((err) => {
+      document.getElementById("stats-box").textContent = "Lỗi tải parcels_lookup.geojson: " + err;
+    });
+
+  document.getElementById("btn-apply").addEventListener("click", applyFilters);
+  document.getElementById("btn-reset").addEventListener("click", () => {
+    document.getElementById("f-group").value = "ALL";
+    document.getElementById("f-code").value = "ALL";
+    document.getElementById("f-min-ha").value = "3.0";
+    document.getElementById("f-max-dist").value = "";
+    document.getElementById("f-uid").value = "";
+    applyFilters();
+  });
+</script>
+</body>
+</html>
