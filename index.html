@@ -10,14 +10,15 @@
     body, html { margin: 0; padding: 0; height: 100%; overflow: hidden; }
     #app { display: flex; height: 100vh; width: 100vw; }
     #sidebar {
-      width: 340px; min-width: 300px; background: #111827; color: #f9fafb;
+      width: 350px; min-width: 310px; background: #111827; color: #f9fafb;
       padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
       border-right: 1px solid #374151; z-index: 1000;
     }
     h2 { margin: 0 0 4px 0; font-size: 17px; color: #38bdf8; }
-    .sub { font-size: 12px; color: #9ca3af; margin-bottom: 6px; }
+    h3 { margin: 0 0 6px 0; font-size: 13px; color: #93c5fd; }
+    .sub { font-size: 12px; color: #9ca3af; }
     label { display: block; font-size: 12px; font-weight: bold; margin-bottom: 4px; color: #e5e7eb; }
-    select, input {
+    select, input[type="number"], input[type="text"] {
       width: 100%; padding: 7px 9px; border-radius: 6px; border: 1px solid #4b5563;
       background: #1f2937; color: #fff; font-size: 13px;
     }
@@ -28,12 +29,19 @@
     }
     .btn-primary { background: #0284c7; color: #fff; }
     .btn-reset { background: #374151; color: #f3f4f6; }
-    .stats {
+    .box {
       background: #1f2937; border: 1px solid #374151; border-radius: 8px;
-      padding: 10px; font-size: 12px; line-height: 1.55;
+      padding: 10px; font-size: 12px; line-height: 1.5;
     }
-    .stats b { color: #fde047; }
-    .legend-dot { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 5px; }
+    .box b { color: #fde047; }
+    .layer-item {
+      display: flex; align-items: center; gap: 8px; padding: 4px 0;
+      font-size: 12px; color: #e5e7eb; cursor: pointer;
+    }
+    .layer-item input { width: auto; cursor: pointer; }
+    .swatch {
+      width: 12px; height: 12px; border-radius: 2px; display: inline-block; flex-shrink: 0;
+    }
     #map { flex: 1; height: 100%; }
     #status-bar { font-size: 11px; color: #9ca3af; }
   </style>
@@ -43,7 +51,22 @@
   <div id="sidebar">
     <div>
       <h2>PVSCOPE Parcel Lookup</h2>
-      <div class="sub">Filter parcels &ge; 3.0 ha by group, crop code &amp; station distance</div>
+      <div class="sub">Filter parcels &ge; 3.0 ha &amp; toggle condition layers</div>
+    </div>
+
+    <div class="row2">
+      <div>
+        <label for="f-year">Year</label>
+        <select id="f-year">
+          <option value="ALL">All years</option>
+        </select>
+      </div>
+      <div>
+        <label for="f-code">Crop Code</label>
+        <select id="f-code">
+          <option value="ALL">All codes</option>
+        </select>
+      </div>
     </div>
 
     <div>
@@ -52,13 +75,6 @@
         <option value="ALL">All (LONG_TERM &amp; SHORT_TERM)</option>
         <option value="LONG_TERM">LONG_TERM (J6P, J6S / J6 History)</option>
         <option value="SHORT_TERM">SHORT_TERM (J5M, JNO)</option>
-      </select>
-    </div>
-
-    <div>
-      <label for="f-code">Crop Code (CODE_CULTU)</label>
-      <select id="f-code">
-        <option value="ALL">All codes</option>
       </select>
     </div>
 
@@ -83,11 +99,21 @@
       <button class="btn btn-reset" id="btn-reset">Reset</button>
     </div>
 
-    <div class="stats" id="stats-box">Loading GeoJSON data...</div>
+    <div class="box" id="stats-box">Loading GeoJSON data...</div>
 
-    <div class="stats">
-      <div><span class="legend-dot" style="background:#00f5d4;border:1px solid #005f73;"></span><b>LONG_TERM</b> (Long-term)</div>
-      <div><span class="legend-dot" style="background:#ff5400;border:1px solid #7f1d1d;"></span><b>SHORT_TERM</b> (Short-term)</div>
+    <div class="box">
+      <h3>Condition &amp; Reference Layers</h3>
+      <div class="layer-item">
+        <input type="checkbox" id="chk-long" checked />
+        <span class="swatch" style="background:#00f5d4;border:1px solid #005f73;"></span>
+        <span>LONG_TERM Parcels</span>
+      </div>
+      <div class="layer-item">
+        <input type="checkbox" id="chk-short" checked />
+        <span class="swatch" style="background:#ff5400;border:1px solid #7f1d1d;"></span>
+        <span>SHORT_TERM Parcels</span>
+      </div>
+      <div id="dynamic-layers"></div>
     </div>
 
     <div id="status-bar">Source: parcels_lookup.geojson</div>
@@ -108,15 +134,36 @@
   );
   L.control.layers({ "OpenStreetMap": osm, "Satellite": sat }).addTo(map);
 
-  let rawGeoJson = null;
-  let parcelLayer = null;
+  const LAYER_STYLES = {
+    boundary_region:     { color: "#ffffff", weight: 2.5, fillOpacity: 0.0, swatch: "#e5e7eb" },
+    candidate_before_cut:{ color: "#fde047", weight: 1.0, fillColor: "#fde047", fillOpacity: 0.12, swatch: "#fde047" },
+    forest:              { color: "#15803d", weight: 1.0, fillColor: "#22c55e", fillOpacity: 0.25, swatch: "#22c55e" },
+    wetlands:            { color: "#0369a1", weight: 1.0, fillColor: "#38bdf8", fillOpacity: 0.28, swatch: "#38bdf8" },
+    buildings_100m:      { color: "#be123c", weight: 1.0, fillColor: "#fb7185", fillOpacity: 0.25, swatch: "#fb7185" },
+    roads_10m:           { color: "#b45309", weight: 1.4, fillColor: "#f59e0b", fillOpacity: 0.28, swatch: "#f59e0b" },
+    railways_15m:        { color: "#6d28d9", weight: 1.4, fillColor: "#a78bfa", fillOpacity: 0.28, swatch: "#a78bfa" },
+    hydro_15m:           { color: "#1d4ed8", weight: 1.4, fillColor: "#60a5fa", fillOpacity: 0.28, swatch: "#60a5fa" },
+    stations:            { color: "#ffffff", radius: 5, fillColor: "#e11d48", fillOpacity: 0.95, swatch: "#e11d48" }
+  };
 
-  function styleFeature(feat) {
-    const grp = feat.properties.tenure_group;
-    if (grp === "LONG_TERM") {
-      return { color: "#005f73", weight: 1.8, fillColor: "#00f5d4", fillOpacity: 0.78 };
+  let rawGeoJson = null;
+  let longLayer = null;
+  let shortLayer = null;
+  const loadedOverlayCache = {};
+
+  function extractFeatureYears(p) {
+    const yrs = new Set();
+    if (p.j6_years) {
+      String(p.j6_years).split(",").forEach((y) => {
+        const t = y.trim();
+        if (/^(201[6-9]|202[0-5])$/.test(t)) yrs.add(t);
+      });
     }
-    return { color: "#7f1d1d", weight: 1.8, fillColor: "#ff5400", fillOpacity: 0.78 };
+    if (p.period) {
+      const matches = String(p.period).match(/(201[6-9]|202[0-5])/g);
+      if (matches) matches.forEach((m) => yrs.add(m));
+    }
+    return [...yrs];
   }
 
   function popupText(p) {
@@ -133,8 +180,35 @@
     `;
   }
 
+  function buildParcelGroupLayer(features, grpName, fillColor, strokeColor) {
+    return L.geoJSON({ type: "FeatureCollection", features }, {
+      style: () => ({ color: strokeColor, weight: 1.8, fillColor, fillOpacity: 0.78 }),
+      onEachFeature: (feature, layer) => {
+        layer.bindPopup(popupText(feature.properties || {}));
+        layer.bindTooltip(
+          `ID ${feature.properties?.uid ?? ""} | ${grpName} | ${Number(feature.properties?.area_ha || 0).toFixed(2)} ha`,
+          { sticky: true }
+        );
+      }
+    });
+  }
+
+  function syncParcelVisibility() {
+    const showLong = document.getElementById("chk-long").checked;
+    const showShort = document.getElementById("chk-short").checked;
+    if (longLayer) {
+      if (showLong && !map.hasLayer(longLayer)) longLayer.addTo(map);
+      if (!showLong && map.hasLayer(longLayer)) map.removeLayer(longLayer);
+    }
+    if (shortLayer) {
+      if (showShort && !map.hasLayer(shortLayer)) shortLayer.addTo(map);
+      if (!showShort && map.hasLayer(shortLayer)) map.removeLayer(shortLayer);
+    }
+  }
+
   function applyFilters() {
     if (!rawGeoJson) return;
+    const yearVal = document.getElementById("f-year").value;
     const grpVal = document.getElementById("f-group").value;
     const codeVal = document.getElementById("f-code").value;
     const minHa = parseFloat(document.getElementById("f-min-ha").value) || 0;
@@ -142,8 +216,9 @@
     const maxDist = maxDistRaw !== "" ? parseFloat(maxDistRaw) : null;
     const uidQuery = document.getElementById("f-uid").value.trim().toLowerCase();
 
-    const filteredFeatures = rawGeoJson.features.filter((f) => {
+    const filtered = rawGeoJson.features.filter((f) => {
       const p = f.properties || {};
+      if (yearVal !== "ALL" && !extractFeatureYears(p).includes(yearVal)) return false;
       if (grpVal !== "ALL" && p.tenure_group !== grpVal) return false;
       if (codeVal !== "ALL" && p.code_cultu !== codeVal) return false;
       if (Number(p.area_ha || 0) < minHa) return false;
@@ -155,48 +230,108 @@
       return true;
     });
 
-    if (parcelLayer) {
-      map.removeLayer(parcelLayer);
-    }
+    if (longLayer) map.removeLayer(longLayer);
+    if (shortLayer) map.removeLayer(shortLayer);
 
-    const fc = { type: "FeatureCollection", features: filteredFeatures };
-    parcelLayer = L.geoJSON(fc, {
-      style: styleFeature,
-      onEachFeature: (feature, layer) => {
-        layer.bindPopup(popupText(feature.properties || {}));
-        layer.bindTooltip(
-          `ID ${feature.properties?.uid ?? ""} | ${feature.properties?.tenure_group ?? ""} | ${Number(feature.properties?.area_ha || 0).toFixed(2)} ha`,
-          { sticky: true }
-        );
-      }
-    }).addTo(map);
+    const longFeats = filtered.filter((f) => f.properties?.tenure_group === "LONG_TERM");
+    const shortFeats = filtered.filter((f) => f.properties?.tenure_group !== "LONG_TERM");
+
+    longLayer = buildParcelGroupLayer(longFeats, "LONG_TERM", "#00f5d4", "#005f73");
+    shortLayer = buildParcelGroupLayer(shortFeats, "SHORT_TERM", "#ff5400", "#7f1d1d");
+    syncParcelVisibility();
 
     let totalHa = 0;
-    let longCnt = 0;
-    let shortCnt = 0;
-    for (const f of filteredFeatures) {
-      const p = f.properties || {};
-      totalHa += Number(p.area_ha || 0);
-      if (p.tenure_group === "LONG_TERM") longCnt++;
-      else shortCnt++;
-    }
+    for (const f of filtered) totalHa += Number(f.properties?.area_ha || 0);
 
     document.getElementById("stats-box").innerHTML = `
-      <div>Matching parcels: <b>${filteredFeatures.length.toLocaleString()}</b></div>
+      <div>Matching parcels: <b>${filtered.length.toLocaleString()}</b></div>
       <div>Total area: <b>${totalHa.toLocaleString(undefined, { maximumFractionDigits: 2 })} ha</b></div>
-      <div>LONG_TERM: <b>${longCnt.toLocaleString()}</b> | SHORT_TERM: <b>${shortCnt.toLocaleString()}</b></div>
+      <div>LONG_TERM: <b>${longFeats.length.toLocaleString()}</b> | SHORT_TERM: <b>${shortFeats.length.toLocaleString()}</b></div>
     `;
 
-    if (filteredFeatures.length > 0) {
-      const b = parcelLayer.getBounds();
-      if (b.isValid()) map.fitBounds(b, { padding: [24, 24] });
+    if (filtered.length > 0) {
+      const groupBounds = L.featureGroup([longLayer, shortLayer]).getBounds();
+      if (groupBounds.isValid()) map.fitBounds(groupBounds, { padding: [24, 24] });
     }
+  }
+
+  async function toggleConditionLayer(item, checked) {
+    if (checked) {
+      if (!loadedOverlayCache[item.key]) {
+        const res = await fetch(item.file);
+        const geo = await res.json();
+        const st = LAYER_STYLES[item.key] || { color: "#94a3b8", weight: 1.2, fillColor: "#94a3b8", fillOpacity: 0.25 };
+        loadedOverlayCache[item.key] = L.geoJSON(geo, {
+          pointToLayer: item.key === "stations"
+            ? (feat, latlng) => L.circleMarker(latlng, {
+                radius: st.radius || 5,
+                color: st.color || "#fff",
+                weight: 1.5,
+                fillColor: st.fillColor || "#e11d48",
+                fillOpacity: st.fillOpacity || 0.9
+              })
+            : undefined,
+          style: item.key === "stations" ? undefined : () => ({
+            color: st.color,
+            weight: st.weight,
+            fillColor: st.fillColor || st.color,
+            fillOpacity: st.fillOpacity ?? 0.25
+          })
+        });
+      }
+      loadedOverlayCache[item.key].addTo(map);
+    } else if (loadedOverlayCache[item.key] && map.hasLayer(loadedOverlayCache[item.key])) {
+      map.removeLayer(loadedOverlayCache[item.key]);
+    }
+  }
+
+  async function initConditionLayers() {
+    try {
+      const res = await fetch("layers/manifest.json");
+      if (!res.ok) return;
+      const list = await res.json();
+      const container = document.getElementById("dynamic-layers");
+      list.forEach((item) => {
+        const st = LAYER_STYLES[item.key] || { swatch: "#94a3b8" };
+        const row = document.createElement("label");
+        row.className = "layer-item";
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.checked = Boolean(item.default_on);
+        chk.addEventListener("change", () => toggleConditionLayer(item, chk.checked));
+
+        const sw = document.createElement("span");
+        sw.className = "swatch";
+        sw.style.background = st.swatch || "#94a3b8";
+
+        const txt = document.createElement("span");
+        txt.textContent = item.label;
+
+        row.appendChild(chk);
+        row.appendChild(sw);
+        row.appendChild(txt);
+        container.appendChild(row);
+
+        if (chk.checked) toggleConditionLayer(item, true);
+      });
+    } catch (_) {}
   }
 
   fetch("parcels_lookup.geojson")
     .then((res) => res.json())
     .then((data) => {
       rawGeoJson = data;
+
+      const allYears = new Set();
+      data.features.forEach((f) => extractFeatureYears(f.properties || {}).forEach((y) => allYears.add(y)));
+      const yearSel = document.getElementById("f-year");
+      [...allYears].sort().forEach((y) => {
+        const opt = document.createElement("option");
+        opt.value = y;
+        opt.textContent = y;
+        yearSel.appendChild(opt);
+      });
+
       const codes = [...new Set(data.features.map((f) => f.properties?.code_cultu).filter(Boolean))].sort();
       const codeSel = document.getElementById("f-code");
       for (const c of codes) {
@@ -205,20 +340,27 @@
         opt.textContent = c;
         codeSel.appendChild(opt);
       }
+
       document.getElementById("status-bar").textContent = `Loaded ${data.features.length.toLocaleString()} parcels.`;
       applyFilters();
+      initConditionLayers();
     })
     .catch((err) => {
       document.getElementById("stats-box").textContent = "Failed to load parcels_lookup.geojson: " + err;
     });
 
+  document.getElementById("chk-long").addEventListener("change", syncParcelVisibility);
+  document.getElementById("chk-short").addEventListener("change", syncParcelVisibility);
   document.getElementById("btn-apply").addEventListener("click", applyFilters);
   document.getElementById("btn-reset").addEventListener("click", () => {
+    document.getElementById("f-year").value = "ALL";
     document.getElementById("f-group").value = "ALL";
     document.getElementById("f-code").value = "ALL";
     document.getElementById("f-min-ha").value = "3.0";
     document.getElementById("f-max-dist").value = "";
     document.getElementById("f-uid").value = "";
+    document.getElementById("chk-long").checked = true;
+    document.getElementById("chk-short").checked = true;
     applyFilters();
   });
 </script>
