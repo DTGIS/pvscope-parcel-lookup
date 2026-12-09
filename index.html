@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PVSCOPE — Tra cứu thửa đất tiềm năng (Nouvelle-Aquitaine)</title>
+  <title>PVSCOPE — Parcel Lookup (Nouvelle-Aquitaine)</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; font-family: Arial, sans-serif; }
@@ -43,54 +43,54 @@
   <div id="sidebar">
     <div>
       <h2>PVSCOPE Parcel Lookup</h2>
-      <div class="sub">Tra cứu thửa &ge; 3.0 ha theo nhóm, mã &amp; khoảng cách trạm</div>
+      <div class="sub">Filter parcels &ge; 3.0 ha by group, crop code &amp; station distance</div>
     </div>
 
     <div>
-      <label for="f-group">Nhóm thửa (Tenure Group)</label>
+      <label for="f-group">Tenure Group</label>
       <select id="f-group">
-        <option value="ALL">Tất cả (LONG_TERM &amp; SHORT_TERM)</option>
-        <option value="LONG_TERM">LONG_TERM (J6P, J6S / lịch sử J6)</option>
+        <option value="ALL">All (LONG_TERM &amp; SHORT_TERM)</option>
+        <option value="LONG_TERM">LONG_TERM (J6P, J6S / J6 History)</option>
         <option value="SHORT_TERM">SHORT_TERM (J5M, JNO)</option>
       </select>
     </div>
 
     <div>
-      <label for="f-code">Mã cây trồng (CODE_CULTU)</label>
+      <label for="f-code">Crop Code (CODE_CULTU)</label>
       <select id="f-code">
-        <option value="ALL">Tất cả mã</option>
+        <option value="ALL">All codes</option>
       </select>
     </div>
 
     <div class="row2">
       <div>
-        <label for="f-min-ha">Diện tích tối thiểu (ha)</label>
+        <label for="f-min-ha">Min Area (ha)</label>
         <input id="f-min-ha" type="number" step="0.5" min="0" value="3.0" />
       </div>
       <div>
-        <label for="f-max-dist">Cách trạm tối đa (km)</label>
-        <input id="f-max-dist" type="number" step="1" min="0" placeholder="VD: 10" />
+        <label for="f-max-dist">Max Station Dist (km)</label>
+        <input id="f-max-dist" type="number" step="1" min="0" placeholder="e.g. 10" />
       </div>
     </div>
 
     <div>
-      <label for="f-uid">Tìm theo Unit ID</label>
-      <input id="f-uid" type="text" placeholder="Nhập unit_id (VD: 1472)..." />
+      <label for="f-uid">Search by Unit ID</label>
+      <input id="f-uid" type="text" placeholder="Enter unit_id (e.g. 1472)..." />
     </div>
 
     <div class="row2">
-      <button class="btn btn-primary" id="btn-apply">Lọc &amp; Tra cứu</button>
-      <button class="btn btn-reset" id="btn-reset">Đặt lại</button>
+      <button class="btn btn-primary" id="btn-apply">Apply Filter</button>
+      <button class="btn btn-reset" id="btn-reset">Reset</button>
     </div>
 
-    <div class="stats" id="stats-box">Đang tải dữ liệu GeoJSON...</div>
+    <div class="stats" id="stats-box">Loading GeoJSON data...</div>
 
     <div class="stats">
-      <div><span class="legend-dot" style="background:#00f5d4;border:1px solid #005f73;"></span><b>LONG_TERM</b> (Lâu năm)</div>
-      <div><span class="legend-dot" style="background:#ff5400;border:1px solid #7f1d1d;"></span><b>SHORT_TERM</b> (Ngắn hạn)</div>
+      <div><span class="legend-dot" style="background:#00f5d4;border:1px solid #005f73;"></span><b>LONG_TERM</b> (Long-term)</div>
+      <div><span class="legend-dot" style="background:#ff5400;border:1px solid #7f1d1d;"></span><b>SHORT_TERM</b> (Short-term)</div>
     </div>
 
-    <div id="status-bar">Nguồn: parcels_lookup.geojson</div>
+    <div id="status-bar">Source: parcels_lookup.geojson</div>
   </div>
 
   <div id="map"></div>
@@ -182,8 +182,8 @@
     }
 
     document.getElementById("stats-box").innerHTML = `
-      <div>Thửa khớp điều kiện: <b>${filteredFeatures.length.toLocaleString()}</b></div>
-      <div>Tổng diện tích: <b>${totalHa.toLocaleString(undefined, { maximumFractionDigits: 2 })} ha</b></div>
+      <div>Matching parcels: <b>${filteredFeatures.length.toLocaleString()}</b></div>
+      <div>Total area: <b>${totalHa.toLocaleString(undefined, { maximumFractionDigits: 2 })} ha</b></div>
       <div>LONG_TERM: <b>${longCnt.toLocaleString()}</b> | SHORT_TERM: <b>${shortCnt.toLocaleString()}</b></div>
     `;
 
@@ -205,11 +205,11 @@
         opt.textContent = c;
         codeSel.appendChild(opt);
       }
-      document.getElementById("status-bar").textContent = `Đã tải ${data.features.length.toLocaleString()} thửa.`;
+      document.getElementById("status-bar").textContent = `Loaded ${data.features.length.toLocaleString()} parcels.`;
       applyFilters();
     })
     .catch((err) => {
-      document.getElementById("stats-box").textContent = "Lỗi tải parcels_lookup.geojson: " + err;
+      document.getElementById("stats-box").textContent = "Failed to load parcels_lookup.geojson: " + err;
     });
 
   document.getElementById("btn-apply").addEventListener("click", applyFilters);
